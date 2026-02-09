@@ -1,0 +1,10 @@
+[project]
+name = "fatigue-time-estimator"
+version = "0.1.0"
+description = "Estimate fatigue test duration from spectrum load case files"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+fatigue-time-estimator = "main:main"
