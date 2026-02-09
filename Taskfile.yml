@@ -12,3 +12,9 @@ tasks:
     desc: Sync project dependencies with uv
     cmds:
       - uv sync
+
+  build:
+    desc: Build a standalone Windows executable with PyInstaller
+    cmds:
+      - uv sync
+      - uv run pyinstaller --onefile --windowed --name fatigue-time-estimator --distpath dist src/main.py

@@ -1,6 +1,11 @@
 # Output directory
 /out/
 
+# PyInstaller build artifacts
+/dist/
+/build/
+*.spec
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

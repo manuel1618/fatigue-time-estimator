@@ -6,5 +6,8 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = []
 
+[dependency-groups]
+dev = ["pyinstaller"]
+
 [project.scripts]
 fatigue-time-estimator = "main:main"

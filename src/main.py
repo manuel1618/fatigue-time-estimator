@@ -60,6 +60,7 @@ class FileEntry:
 
     filepath: str = ""
     occ_factor: float = 1.0
+    default_time: float = 3.0
     load_cases: list[float] = field(default_factory=list)
     # Mapping: load_case_id -> assigned seconds for this file
     time_assignments: dict[float, float] = field(default_factory=dict)
@@ -79,12 +80,10 @@ class ScanDialog(tk.Toplevel):
         self,
         parent: tk.Tk,
         file_entries: list[FileEntry],
-        default_time: float,
     ) -> None:
         super().__init__(parent)
         self.title("Load Case Time Assignments")
         self.file_entries = file_entries
-        self.default_time = default_time
         # (lc_id, file_idx) -> Entry widget
         self.entries: dict[tuple[float, int], ttk.Entry] = {}
         # lc_id -> the row frame that holds the label + entries for that lc
@@ -169,7 +168,7 @@ class ScanDialog(tk.Toplevel):
             ttk.Label(row_frame, text=lc_display, width=12).pack(side=tk.LEFT, padx=4, pady=1)
 
             for file_idx, fe in enumerate(self.file_entries):
-                existing = fe.time_assignments.get(lc_id, self.default_time)
+                existing = fe.time_assignments.get(lc_id, fe.default_time)
                 entry = ttk.Entry(row_frame, width=12, justify="center")
                 entry.insert(0, str(existing))
                 entry.pack(side=tk.LEFT, padx=4, pady=1)
@@ -222,7 +221,6 @@ class ScanDialog(tk.Toplevel):
 
 def generate_report(
     file_entries: list[FileEntry],
-    default_time: float,
     hours_per_day: float,
     days_per_week: float,
     output_dir: Path,
@@ -247,7 +245,6 @@ def generate_report(
     lines.append(thin)
     lines.append(f"  Test hours per day  : {hours_per_day}")
     lines.append(f"  Test days per week  : {days_per_week}")
-    lines.append(f"  Default test time   : {default_time} s")
     lines.append(f"  1 month             : 4 weeks")
     lines.append("")
 
@@ -257,8 +254,9 @@ def generate_report(
         fname = Path(fe.filepath).name
         lines.append(sep)
         lines.append(f"SPECTRUM {file_idx + 1}: {fname}")
-        lines.append(f"  Path       : {fe.filepath}")
-        lines.append(f"  Occ factor : {fe.occ_factor}")
+        lines.append(f"  Path         : {fe.filepath}")
+        lines.append(f"  Occ factor   : {fe.occ_factor}")
+        lines.append(f"  Default time : {fe.default_time} s")
         lines.append(thin)
 
         # Count occurrences per load case
@@ -271,7 +269,7 @@ def generate_report(
         file_raw_seconds = 0.0
         for lc_id in sorted_ids:
             count = counter[lc_id]
-            time_s = fe.time_assignments.get(lc_id, default_time)
+            time_s = fe.time_assignments.get(lc_id, fe.default_time)
             subtotal = count * time_s
             file_raw_seconds += subtotal
             lines.append(
@@ -300,7 +298,7 @@ def generate_report(
         fname = Path(fe.filepath).name
         counter = Counter(fe.load_cases)
         raw = sum(
-            counter[lc] * fe.time_assignments.get(lc, default_time)
+            counter[lc] * fe.time_assignments.get(lc, fe.default_time)
             for lc in counter
         )
         total = raw * fe.occ_factor
@@ -470,9 +468,11 @@ class App(tk.Tk):
 
         filepath_var = tk.StringVar()
         occ_var = tk.StringVar(value="1")
+        # Per-file default time, initialised from the current global default
+        default_time_var = tk.StringVar(value=self.default_time_var.get())
 
         ttk.Label(row_frame, text=f"File {row_idx + 1}:").pack(side=tk.LEFT, padx=(0, 3))
-        path_entry = ttk.Entry(row_frame, textvariable=filepath_var, width=45)
+        path_entry = ttk.Entry(row_frame, textvariable=filepath_var, width=40)
         path_entry.pack(side=tk.LEFT, padx=2)
 
         def browse() -> None:
@@ -484,8 +484,10 @@ class App(tk.Tk):
                 filepath_var.set(fp)
 
         ttk.Button(row_frame, text="Browse", command=browse).pack(side=tk.LEFT, padx=2)
-        ttk.Label(row_frame, text="Occ:").pack(side=tk.LEFT, padx=(10, 2))
+        ttk.Label(row_frame, text="Occ factor:").pack(side=tk.LEFT, padx=(10, 2))
         ttk.Entry(row_frame, textvariable=occ_var, width=6).pack(side=tk.LEFT, padx=2)
+        ttk.Label(row_frame, text="Default time (s):").pack(side=tk.LEFT, padx=(10, 2))
+        ttk.Entry(row_frame, textvariable=default_time_var, width=6).pack(side=tk.LEFT, padx=2)
 
         def remove() -> None:
             self._remove_file_row(row_data)
@@ -497,6 +499,7 @@ class App(tk.Tk):
             "frame": row_frame,
             "filepath_var": filepath_var,
             "occ_var": occ_var,
+            "default_time_var": default_time_var,
         }
         self.file_rows.append(row_data)
 
@@ -520,6 +523,12 @@ class App(tk.Tk):
 
     def _sync_file_entries(self) -> list[FileEntry] | None:
         """Read GUI state into FileEntry objects. Returns None on validation error."""
+        try:
+            global_default = float(self.default_time_var.get())
+        except ValueError:
+            messagebox.showerror("Error", "Invalid global 'Default test time'.")
+            return None
+
         entries: list[FileEntry] = []
         for idx, rd in enumerate(self.file_rows):
             fp = rd["filepath_var"].get().strip()
@@ -536,6 +545,13 @@ class App(tk.Tk):
                     "Error", f"File {idx + 1}: Invalid occurrence factor."
                 )
                 return None
+            try:
+                file_default = float(rd["default_time_var"].get())
+            except ValueError:
+                messagebox.showerror(
+                    "Error", f"File {idx + 1}: Invalid default time."
+                )
+                return None
 
             # Reuse existing time assignments if the file path matches
             existing = next(
@@ -546,6 +562,7 @@ class App(tk.Tk):
             fe = FileEntry(
                 filepath=fp,
                 occ_factor=occ,
+                default_time=file_default,
                 load_cases=load_cases,
                 time_assignments=existing.time_assignments.copy() if existing else {},
             )
@@ -556,17 +573,11 @@ class App(tk.Tk):
 
     def _on_scan(self) -> None:
         """Parse files and open the scan dialog."""
-        try:
-            default_time = float(self.default_time_var.get())
-        except ValueError:
-            messagebox.showerror("Error", "Invalid default test time.")
-            return
-
         entries = self._sync_file_entries()
         if entries is None:
             return
 
-        dialog = ScanDialog(self, entries, default_time)
+        dialog = ScanDialog(self, entries)
         self.wait_window(dialog)
 
         if dialog.confirmed:
@@ -585,11 +596,6 @@ class App(tk.Tk):
         except ValueError:
             messagebox.showerror("Error", "Invalid 'Test days per week'.")
             return
-        try:
-            default_time = float(self.default_time_var.get())
-        except ValueError:
-            messagebox.showerror("Error", "Invalid 'Default test time'.")
-            return
 
         output_dir_str = self.output_dir_var.get().strip()
         if not output_dir_str:
@@ -602,18 +608,22 @@ class App(tk.Tk):
             entries = self._sync_file_entries()
             if entries is None:
                 return
-            # Auto-assign default times
+            # Auto-assign per-file default times
             for fe in entries:
                 for lc_id in unique_load_cases(fe.load_cases):
                     if lc_id not in fe.time_assignments:
-                        fe.time_assignments[lc_id] = default_time
+                        fe.time_assignments[lc_id] = fe.default_time
             self.file_entries = entries
 
-        # Re-sync occ factors from GUI
+        # Re-sync occ factors and default times from GUI
         for idx, rd in enumerate(self.file_rows):
             if idx < len(self.file_entries):
                 try:
                     self.file_entries[idx].occ_factor = float(rd["occ_var"].get())
+                except ValueError:
+                    pass
+                try:
+                    self.file_entries[idx].default_time = float(rd["default_time_var"].get())
                 except ValueError:
                     pass
 
@@ -627,13 +637,16 @@ class App(tk.Tk):
             sorted_ids = sorted(counter.keys())
 
             file_raw_seconds = 0.0
-            breakdown_lines.append(f"--- Spectrum {file_idx + 1}: {fname}  (occ factor: {fe.occ_factor}) ---")
+            breakdown_lines.append(
+                f"--- Spectrum {file_idx + 1}: {fname}  "
+                f"(occ: {fe.occ_factor}, default: {fe.default_time}s) ---"
+            )
             breakdown_lines.append(
                 f"  {'Load Case':>12}  {'Count':>8}  {'Time(s)':>10}  {'Subtotal(s)':>14}"
             )
             for lc_id in sorted_ids:
                 count = counter[lc_id]
-                time_s = fe.time_assignments.get(lc_id, default_time)
+                time_s = fe.time_assignments.get(lc_id, fe.default_time)
                 subtotal = count * time_s
                 file_raw_seconds += subtotal
                 breakdown_lines.append(
@@ -672,7 +685,7 @@ class App(tk.Tk):
         # Generate report file
         try:
             report_path = generate_report(
-                self.file_entries, default_time, hours_per_day, days_per_week, output_dir
+                self.file_entries, hours_per_day, days_per_week, output_dir
             )
             messagebox.showinfo("Report Saved", f"Report written to:\n{report_path}")
         except OSError as exc:
